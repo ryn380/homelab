@@ -247,7 +247,7 @@ at -c <num>    # vérifier le contenu réel de la tâche
 
 Routage IPv4 persistant.
 ```bash
-# /etc/sysctl.d/100-pve-routing.conf
+# /etc/sysctl.d/99-pve-routing.conf (nommé 100-pve-routing.conf à l'origine, voir Problèmes)
 net.ipv4.ip_forward=1
 ```
 ```bash
@@ -288,7 +288,7 @@ Test de connexion depuis un second terminal avant d'annuler le filet.
 | Décision | Raison | Contrepartie |
 | --- | --- | --- |
 | Fichier dans `sysctl.d/` plutôt que modifier `99-hetzner.conf` | Fichier fournisseur, peut être écrasé sans prévenir | Un fichier de plus à connaître |
-| Préfixe `100-` et pas `99-` | `99-sysctl.conf` est un lien vers `/etc/sysctl.conf`, il serait lu après le mien et gagnerait | Aucune |
+| Préfixe `99-` et nom `99-pve-routing.conf` | Les fichiers de `sysctl.d/` sont lus par ordre alphabétique, pas numérique. Mon fichier est lu après `99-hetzner.conf` | `99-sysctl.conf` (lien vers `/etc/sysctl.conf`) reste lu après le mien |
 | Fichier dans `interfaces.d/` plutôt que le fichier principal | Ne touche pas à la strophe qui porte mon accès. Le retour arrière est une simple suppression de fichier | L'interface web Proxmox ne voit pas forcément ces bridges |
 | `bridge-ports none` | Bridges internes. Hetzner ne route qu'une MAC sur le port : une VM sur un bridge relié à l'interface physique ferait bloquer le trafic et déclencherait un signalement abus | Pas d'accès direct des VMs au réseau public, tout passe par le NAT |
 | `bridge-stp off` et `bridge-fd 0` | Aucune interconnexion, donc aucune boucle possible. Sans STP, le délai d'apprentissage n'a plus de raison d'être | Aucune tant que la topologie reste plate |
@@ -302,6 +302,7 @@ Test de connexion depuis un second terminal avant d'annuler le filet.
 - Confusion couche 2 / couche 3 : je pensais que le bridge était la passerelle. C'est l'hôte qui est passerelle. Le bridge est un commutateur virtuel, et l'adresse `.1` est celle que l'hôte porte dessus.
 - Adresses en `.2` au premier jet, alors que mon propre plan d'adressage réserve `.1` à la passerelle. Une convention qu'on ne respecte pas ne sert à rien.
 - `systemctl restart networking` envisagé au départ : couperait l'interface physique et donc ma session. `ifreload -a` applique la différence sans toucher aux interfaces déjà actives.
+- Préfixe `100-` choisi à tort. Je pensais qu'un numéro plus grand serait lu plus tard, mais les fichiers de `sysctl.d/` sont lus par ordre alphabétique, pas numérique : `100-` passe avant `99-`. Mon fichier était donc lu avant tous les `99-*`, dont `99-hetzner.conf` et `99-sysctl.conf`, qui pouvaient écraser mon réglage. Corrigé le 2026-11-24 : fichier renommé en `99-pve-routing.conf`.
 
 **À faire**
 - Isolation de `vmbr2` : le routage est global, rien ne sépare les deux réseaux pour l'instant.
