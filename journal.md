@@ -6,6 +6,108 @@ Les adresses IP publiques sont remplacées par `203.0.113.1` (plage de documenta
 
 ---
 
+## 2026-11-27 — Préparation de la mise à niveau vers Proxmox VE 9
+
+**Objectif**
+Préparer la mise à niveau de Proxmox VE 8 vers 9. Je la fais d'abord sur pve2 (mini-PC à la maison, machine de test jetable que je n'utiliserai plus ensuite) pour répéter, puis sur pve1 une fois la répétition réussie.
+
+### Fait
+
+Sur pve1 et pve2 :
+
+**État des lieux, sauvegarde et vérifications**
+
+Sauvegarde de la base de configuration du cluster (`config.db`) avec `sqlite3 .backup`, puis archive de `/etc` et de cette copie. `umask 077` pour que l'archive ne soit lisible que par root.
+
+```bash
+umask 077; sqlite3 /var/lib/pve-cluster/config.db ".backup /root/config.db" && tar -czpf /root/$(hostname)_backup_$(date +%Y%m%d-%H%M).tar.gz /etc /root/config.db
+```
+
+Vérification de l'archive : intégrité de la compression, puis présence de `config.db` et de `/etc/pve/`.
+
+```bash
+gzip -t pve1_backup_20261127-2052.tar.gz
+tar -tzf /root/pve1_backup_20261127-2052.tar.gz | grep -E 'config.db|etc/pve/'
+```
+
+Sauvegardes rapatriées sur mon PC :
+
+```bash
+scp pve1:/root/pve* ~/pveBackup/
+```
+
+Une deuxième copie est conservée sur ma tablette.
+
+**Sources APT**
+
+- `pve-enterprise.list` : la ligne `deb https://enterprise.proxmox.com/debian/pve bookworm pve-enterprise` était active alors que je n'ai pas d'abonnement. Je l'ai commentée (voir Problèmes).
+- `sources.list` de pve1 : la ligne `bookworm-backports` du miroir Hetzner était active. La documentation Proxmox demande de retirer les backports avant la mise à niveau, donc je l'ai commentée aussi.
+
+**Session `tmux`** pour que la mise à niveau survive à une coupure SSH :
+
+```bash
+apt install tmux
+tmux new -s upgrade -d
+```
+
+**Fichier sysctl** renommé en `99-pve-routing.conf` sur le serveur (suite de la correction du 2026-09-08), puis rechargement :
+
+```bash
+sysctl --system
+```
+
+Vérification : recherche de toute définition de `ip_forward` dans les trois emplacements lus par sysctl.
+
+```bash
+grep -r ip_forward /etc/sysctl.d/ /usr/lib/sysctl.d/ /etc/sysctl.conf
+```
+
+Résultat : une seule ligne active, la mienne, et `net.ipv4.ip_forward` vaut 1. Aucun autre fichier ne définit ce réglage, donc aucun ne peut l'écraser, qu'il soit lu avant ou après le mien.
+
+**Mise à jour de PVE 8**, dans `tmux` :
+
+```bash
+apt update && apt dist-upgrade
+```
+
+Sur pve1 et pve2, la version de PVE est la même avant et après : 8.4.21, donc déjà à jour.
+
+**Vérification de compatibilité** :
+
+```bash
+pve8to9 --full
+```
+
+| | Total | Réussis | Ignorés | Avertissements | Échecs |
+|---|---|---|---|---|---|
+| pve1 | 40 | 32 | 8 | 0 | 0 |
+| pve2 | 40 | 33 | 7 | 0 | 0 |
+
+Aucun avertissement ni échec sur les deux machines.
+
+### Décisions
+
+| Décision | Raison | Contrepartie |
+|---|---|---|
+| Mettre à niveau pve2 avant pve1 | Répéter la procédure sur une machine où une erreur ne me coupe pas d'un serveur loué | pve2 est un autre matériel (installation, stockage, sources des paquets, accès différents). Une mise à niveau réussie à la maison ne prouve pas qu'elle réussira sur pve1 |
+| Sauvegarder `config.db` avec `sqlite3 .backup` | `config.db` est une base SQLite en cours d'utilisation : Proxmox y écrit en permanence. Copier le fichier pendant une écriture peut donner une copie incohérente | Je n'ai pas testé la restauration. Une sauvegarde jamais restaurée est une hypothèse |
+| Commenter `pve-enterprise.list` | Pas d'abonnement, erreur 401 à chaque `apt update` | Aucune |
+| Commenter la ligne `bookworm-backports` | La documentation Proxmox demande de retirer les backports avant la mise à niveau | Aucune : je n'avais aucun paquet installé depuis les backports |
+| Nommer le fichier `99-pve-routing.conf` | À préfixe égal, `p` passe après `h` : il est lu après `99-hetzner.conf` | Ce n'est pas le dernier fichier lu, d'où le `grep` de vérification |
+| Faire la mise à niveau dans `tmux` | Une coupure SSH ne doit pas interrompre `apt` en plein milieu | Penser à me rattacher à la session (`tmux attach -t upgrade`) |
+
+### Problèmes
+
+- Le fichier sysctl s'appelait `100-pve-routing.conf`, choisi pour être lu après `99-sysctl.conf`. C'était faux : le tri est alphabétique, caractère par caractère, et `1` vient avant `9`. Il était donc lu avant les fichiers en `99-`. Il fonctionnait seulement parce qu'aucun d'eux ne définissait `ip_forward`. Renommé en `99-pve-routing.conf`, ordre vérifié avec `sysctl --system`.
+- Erreur 401 à chaque `apt update` : le dépôt `pve-enterprise` était actif alors que je n'ai pas d'abonnement. Ligne commentée dans `pve-enterprise.list`.
+
+### Suite
+
+- Tester la restauration d'une sauvegarde sur pve2 avant de toucher à pve1.
+- Mettre à niveau pve2 en suivant la procédure officielle, en notant chaque étape.
+- Si la répétition réussit, mettre à niveau pve1.
+- Mettre à jour la ligne « Hyperviseur » du README après la montée de version.
+
 ## 2026-10-27 - Première VM : stockage, format de disque et fin de support
 
 **Objectif**
